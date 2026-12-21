@@ -5455,15 +5455,29 @@ async function sendHelp(sock, jid, message, menuText = HELP_TEXT) {
     if (selected) markHelpImageUsed(selected.id)
     // WhatsApp captions are short, so use a concise public menu to keep picture + menu in one message.
     const card = await brandCard(sock)
-    const caption = menuText === HELP_TEXT ? `${menuTitle('yuki', 'menu')}\n_Full command list below_` : menuTitle('yuki', 'admin')
+    // One message: the picture with the menu as its caption (captions allow about 1,000 characters, so the public menu is compact).
+    const compactMenu = menuText === HELP_TEXT ? [
+      menuTitle('yuki', 'menu'),
+      '',
+      '*Media*  `-s` `-take` `-toimg` `-d` `-song` `-clip` `-tomp3` `-fx` `.sfx`',
+      '*Search*  `-yt` `-get pic` `-p` `-anime` `-shazam` `-lyrics`',
+      '*Smart*  `yuki <question>` `-see` `-hear` `-imagine` `-summary` `-tr` `-tts` `-wiki` `-define` `-calc` `-graph` `-currency` `-weather` `-ss` `-qr`',
+      '*Ranks*  `-rank` `-top` `-ranks`',
+      '*Group*  `-poll` `-giveaway` `-inactive` `-afk` `-remind` `-pp`',
+      '*Games*  `-ttt` `-hangman` `-trivia` `-emoji` `-math`',
+      '*Create*  `-brat` `-meme`',
+      '*More*  `-vv` `-ping` `-info` `-owner` `-help admin`',
+      '',
+      menuFoot()
+    ].join('\n') : menuText
     let sent = false
     if (picture) {
       try {
-        await sock.sendMessage(jid, { image: picture, caption }, { quoted: card })
+        await sock.sendMessage(jid, { image: picture, caption: compactMenu.slice(0, 1020) }, { quoted: card })
         sent = true
       } catch (error) { console.warn('Help picture failed, sending text only:', error.message) }
     }
-    await sock.sendMessage(jid, { text: menuText }, sent ? undefined : { quoted: card })
+    if (!sent) await sock.sendMessage(jid, { text: menuText }, { quoted: card })
   } catch (error) {
     console.warn('Yuki help picture unavailable:', error.message)
     await sock.sendMessage(jid, { text: menuText }, { quoted: message })
