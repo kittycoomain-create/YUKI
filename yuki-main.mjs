@@ -3496,8 +3496,8 @@ const lastReactionAt = new Map() // chat -> time
 
 async function downloadEmojiPng(code) {
   const urls = [
-    `https://cdn.jsdelivr.net/gh/googlefonts/noto-emoji@main/png/512/emoji_u${code}.png`,
-    `https://raw.githubusercontent.com/googlefonts/noto-emoji/main/png/512/emoji_u${code}.png`
+    `https://cdn.jsdelivr.net/gh/googlefonts/noto-emoji@v2.047/png/512/emoji_u${code}.png`,
+    `https://raw.githubusercontent.com/googlefonts/noto-emoji/v2.047/png/512/emoji_u${code}.png`
   ]
   let lastError
   for (const url of urls) {
@@ -4995,24 +4995,20 @@ const LINK_MENU_MESSAGES = [
   `Got your link. Reply with a number for the sticker start time (*0* = beginning), *-d* for the video, *-song* for audio, or *cancel*.`
 ]
 
-// Menu style: clean sans-serif letters (not the default WhatsApp font). Commands stay normal so they can be copied.
-// Change the look in one place: fxLight (descriptions) and fxBold (headings).
-const mapFont = (text, upper, lower) => String(text).replace(/[A-Za-z]/g, ch => {
-  const code = ch.codePointAt(0)
-  return String.fromCodePoint(code <= 90 ? upper + code - 65 : lower + code - 97)
-})
-const fxLight = text => mapFont(text, 0x1d5a0, 0x1d5ba)
-const fxBold = text => mapFont(text, 0x1d5d4, 0x1d5ee)
+// Menu style: plain WhatsApp formatting. Bold headings, commands in `code` (tap to copy), one short line each.
+const fxLight = text => String(text)
+const fxBold = text => String(text)
 const sc = fxLight
-const menuTitle = (left, right) => `${fxBold(left.toUpperCase())} ${fxBold(right.toUpperCase())}`
-const menuHead = text => fxBold(text.charAt(0).toUpperCase() + text.slice(1))
-const menuRow = (command, text) => `${command} : ${fxLight(text)}`
+const menuTitle = (left, right) => `*${left.toUpperCase()} ${right.toUpperCase()}*`
+const menuHead = text => `*${text.charAt(0).toUpperCase() + text.slice(1)}*`
+const menuRow = (command, text) => `• \`${command}\` – ${text}`
 const MENU_LINE = ''
-const menuFoot = () => fxLight('made by Kitty')
+const menuFoot = () => '_made by Kitty_'
 
 const helpSection = (title, rows) => [menuHead(title), ...rows.map(([command, text]) => menuRow(command, text))].join('\n')
 const HELP_TEXT = [
   menuTitle('yuki', 'menu'),
+  '_Every command starts with -_',
   '',
   helpSection('media', [
     ['-s', 'sticker maker'],
@@ -5459,25 +5455,15 @@ async function sendHelp(sock, jid, message, menuText = HELP_TEXT) {
     if (selected) markHelpImageUsed(selected.id)
     // WhatsApp captions are short, so use a concise public menu to keep picture + menu in one message.
     const card = await brandCard(sock)
-    const compactMenu = menuText === HELP_TEXT ? [
-      menuTitle('yuki', 'menu'), '',
-      '*media*  -s sticker · -d video/song · -song · -clip · -tomp3 · -fx',
-      '*search*  -yt · -get pic · -p · -anime · -shazam · -lyrics',
-      '*smart*  yuki <question> · -see · -hear · -summary · -tr · -tts · -wiki · -define · -calc · -weather · -qr',
-      '*group*  -poll · -giveaway · -inactive · -afk · -remind · -pp',
-      '*games*  -ttt · -hangman · -trivia · -emoji · -math',
-      '*create*  -brat · -meme',
-      '*more*  -rank · -top · -vv · -ping · -info · -owner · -help admin',
-      '', menuFoot()
-    ].join('\n') : menuText
+    const caption = menuText === HELP_TEXT ? `${menuTitle('yuki', 'menu')}\n_Full command list below_` : menuTitle('yuki', 'admin')
     let sent = false
     if (picture) {
       try {
-        await sock.sendMessage(jid, { image: picture, caption: compactMenu.slice(0, 1020) }, { quoted: card })
+        await sock.sendMessage(jid, { image: picture, caption }, { quoted: card })
         sent = true
       } catch (error) { console.warn('Help picture failed, sending text only:', error.message) }
     }
-    if (!sent) await sock.sendMessage(jid, { text: compactMenu }, { quoted: card })
+    await sock.sendMessage(jid, { text: menuText }, sent ? undefined : { quoted: card })
   } catch (error) {
     console.warn('Yuki help picture unavailable:', error.message)
     await sock.sendMessage(jid, { text: menuText }, { quoted: message })
@@ -5854,4 +5840,4 @@ async function startYuki() {
 startYuki().catch(error => {
   console.error('Could not start Yuki:', error.message)
   process.exitCode = 1
-})
+})
