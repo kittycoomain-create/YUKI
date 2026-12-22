@@ -187,6 +187,34 @@ function saveSettings() {
   }, 300)
 }
 
+// ---- .offline / .online (owner only) -----------------------------------------
+// Offline mode keeps Yuki's presence 'unavailable' and stops "typing…". WhatsApp presence expires, so it is re-sent.
+// Caveat: this cannot hide the blue read tick when the owner opens the real WhatsApp app on their phone.
+// That is controlled on the phone (Settings → Privacy → Read receipts), not by this code.
+let offlineTimer = null
+
+function stopOfflineTimer() {
+  clearInterval(offlineTimer)
+  offlineTimer = null
+}
+
+function startOfflineTimer(sock) {
+  stopOfflineTimer()
+  const send = () => sock.sendPresenceUpdate('unavailable').catch(error => console.warn('Offline presence failed:', error.message))
+  void send()
+  offlineTimer = setInterval(send, 25_000)
+}
+
+async function handleOfflineToggle(sock, jid, message, name) {
+  if (!isOwner(message, jid)) return // silent for everyone else
+  settings.offline = name === 'offline'
+  saveSettings()
+  if (settings.offline) startOfflineTimer(sock)
+  else stopOfflineTimer()
+  const text = settings.offline ? 'Offline mode is *on*. Yuki stays offline and never shows typing.' : 'Offline mode is *off*.'
+  await sock.sendMessage(jid, { text }, { quoted: message })
+}
+
 function markHelpImageUsed(id) {
   recentHelpImageIds = [...recentHelpImageIds.filter(item => item !== id), id].slice(-50)
   settings.helpImageHistory = [...recentHelpImageIds]
@@ -1648,7 +1676,7 @@ async function handlePinterest(sock, jid, message, args) {
 // ---- wrong commands -----------------------------------------------------------
 const KNOWN_COMMANDS = ['s', 'sticker', 'd', 'dl', 'download', 'video', 'song', 'play', 'mp3', 'audio', 'help', 'menu', 'take', 'anime', 'whatanime',
   'clip', 'cut', 'shazam', 'findsong', 'ai', 'ask', 'toimg', 'toimage', 'game', 'games', 'endgame', 'stopgame', 'trivia', 'emoji', 'math', 'answer', 'hangman', 'guess', 'ttt', 'tictactoe',
-  'check', 'number', 'owner', 'creator', 'dev', 'ping', 'st', 'status', 'autostatus', 'addreact', 'sfx', 'sound', 'get', 'p', 'pinterest', 'antidelete', 'antiedit', 'vv', 'vv2', 'mode', 'block', 'unblock', 'setbio', 'setpp', 'join', 'leave', 'groups', 'bc', 'broadcast', 'stats',
+  'check', 'number', 'owner', 'creator', 'dev', 'ping', 'st', 'status', 'autostatus', 'addreact', 'sfx', 'sound', 'get', 'p', 'pinterest', 'antidelete', 'antiedit', 'vv', 'vv2', 'mode', 'block', 'unblock', 'setbio', 'setpp', 'join', 'leave', 'groups', 'bc', 'broadcast', 'stats', 'offline', 'online',
   'fx', 'effect', 'tts', 'tr', 'translate', 'ss', 'screenshot', 'weather', 'info', 'about', 'setinfo', 'brat', 'lyrics', 'lyric', 'poll', 'remind', 'pp', 'dp', 'tomp3', 'toaudio', 'imagine', 'art', 'summary', 'recap', 'meme', 'rank', 'level', 'top', 'leaderboard', 'graph', 'plot', 'see', 'hear', 'infomode', 'aistatus',
   'ranks', 'tiers', 'giveaway', 'inactive', 'afk', 'qr', 'calc', 'define', 'dict', 'wiki', 'currency', 'convert', 'yt', 'ytsearch']
 
@@ -4146,7 +4174,7 @@ async function handleAI(sock, jid, message, question) {
   const history = aiHistory.get(jid) ?? []
   history.push({ role: 'user', content: question.slice(0, 1500) })
   try {
-    await sock.sendPresenceUpdate('composing', jid).catch(() => {})
+    if (!settings.offline) await sock.sendPresenceUpdate('composing', jid).catch(() => {})
     const answer = await askFreeAI([{ role: 'system', content: AI_SYSTEM }, ...history.slice(-8)])
     history.push({ role: 'assistant', content: answer.slice(0, 1500) })
     aiHistory.set(jid, history.slice(-10))
@@ -4159,7 +4187,7 @@ async function handleAI(sock, jid, message, question) {
     await reply(error.code === 'AI_LIMIT' ? `I’m getting a lot of questions right now. Ask me again in ${error.wait} seconds.` : 'Couldn’t answer right now, try again in a bit.')
     return false
   } finally {
-    sock.sendPresenceUpdate('paused', jid).catch(() => {})
+    if (!settings.offline) sock.sendPresenceUpdate('paused', jid).catch(() => {})
   }
 }
 
@@ -5145,6 +5173,7 @@ const ADMIN_HELP_TEXT = [
   menuRow('-aistatus', 'AI keys and limits'),
   menuRow('-stats', 'uptime, memory, jobs'),
   menuRow('.status', 'CPU and RAM of the bot host'),
+  menuRow('.offline / .online', 'hide yuki’s online and typing'),
   menuRow('-groups', 'list yuki’s groups'),
   menuRow('-bc text', 'message all groups'),
   menuRow('-join link / -leave', 'join or leave a group'),
@@ -5727,6 +5756,10 @@ async function handleMessage(sock, message, eventType) {
       await tracked(sock, message, () => handleOwnerTool(sock, jid, message, name, command.args))
       return
     }
+    if (name === 'offline' || name === 'online') {
+      await handleOfflineToggle(sock, jid, message, name)
+      return
+    }
     if (name === 'vv' || name === 'vv2') {
       await tracked(sock, message, () => handleViewOnce(sock, jid, message, name === 'vv2'))
       return
@@ -5809,12 +5842,14 @@ async function startYuki() {
       qrcode.generate(qr, { small: true })
     }
     if (connection === 'open') {
+      if (settings.offline) startOfflineTimer(sock)
       console.log(`${BOT_NAME} is connected as +${idUser(sock.user?.id)}. Statuses (-st) are posted on this account. Keep this terminal open.`)
       void topUpHelpImages()
       void checkYtDlpHealth()
       void ensureDefaultReactionStickers().catch(error => console.warn('Default reaction stickers failed:', error.message))
     }
     if (connection === 'close') {
+      stopOfflineTimer()
       const code = lastDisconnect?.error?.output?.statusCode
       if (code === DisconnectReason.loggedOut) {
         console.error('WhatsApp logged out. Remove ./yuki_auth and restart to link again.')
