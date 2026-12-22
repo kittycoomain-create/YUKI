@@ -4595,7 +4595,7 @@ async function handleAutoStatusCommand(sock, jid, message, args) {
 }
 
 // ---- -st: post a video/photo to the owner's WhatsApp status in full quality ---
-const STATUS_POST_COMMANDS = new Set(['st', 'status', 'poststatus', 'upstatus'])
+const STATUS_POST_COMMANDS = new Set(['st', 'poststatus', 'upstatus'])
 const STATUS_SEGMENT_SECONDS = 30 // WhatsApp status videos are about 30 s each, so longer videos are split into parts
 const STATUS_MAX_SECONDS = 300
 const STATUS_MAX_UPLOAD_MB = 200
@@ -5144,6 +5144,7 @@ const ADMIN_HELP_TEXT = [
   menuRow('-infomode sound/loop', 'info video style'),
   menuRow('-aistatus', 'AI keys and limits'),
   menuRow('-stats', 'uptime, memory, jobs'),
+  menuRow('.status', 'CPU and RAM of the bot host'),
   menuRow('-groups', 'list yuki’s groups'),
   menuRow('-bc text', 'message all groups'),
   menuRow('-join link / -leave', 'join or leave a group'),
