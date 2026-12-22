@@ -3513,42 +3513,7 @@ async function getReactionStickerBuffers(kind) {
 }
 
 // Reaction kinds: ok (command worked), fail (command failed), wrong (unknown command).
-// If a folder is empty, Yuki makes a few default emoji stickers for it when it starts (needs internet once).
-const REACTION_DEFAULTS = {
-  ok: ['2705', '1f44d', '1f389', '2728', '1f525', '1f60e'],
-  fail: ['274c', '1f622', '1f635', '1f972'],
-  wrong: ['2753', '1f914', '1f648']
-}
-const reactionUploads = new Map() // sticker file hash -> { stickerMessage, at }
-const lastReactionAt = new Map() // chat -> time
-
-async function downloadEmojiPng(code) {
-  const urls = [
-    `https://cdn.jsdelivr.net/gh/googlefonts/noto-emoji@v2.047/png/512/emoji_u${code}.png`,
-    `https://raw.githubusercontent.com/googlefonts/noto-emoji/v2.047/png/512/emoji_u${code}.png`
-  ]
-  let lastError
-  for (const url of urls) {
-    try { return await downloadBuffer(url) }
-    catch (error) { lastError = error }
-  }
-  throw lastError
-}
-
-async function ensureDefaultReactionStickers() {
-  if (!STICKER_REACTIONS) return
-  for (const kind of Object.keys(REACTION_DEFAULTS)) {
-    if ((await listReactionStickers(kind)).length) continue
-    await mkdir(path.join(REACTION_DIR, kind), { recursive: true })
-    const results = await Promise.allSettled(REACTION_DEFAULTS[kind].map(async code => {
-      const webp = await makeStaticSticker(await downloadEmojiPng(code))
-      await writeFile(path.join(REACTION_DIR, kind, `default-${code}.webp`), webp)
-    }))
-    reactionStickerCache.delete(kind)
-    console.log(`Reaction stickers “${kind}”: ${results.filter(item => item.status === 'fulfilled').length}/${REACTION_DEFAULTS[kind].length} created`)
-  }
-}
-
+// Reaction stickers come only from -addreact (no built-in defaults). With none saved, Yuki sends no sticker reaction.
 // Uploads each reaction sticker to WhatsApp only once; later reactions reuse the upload (fast, no extra data).
 async function getReactionUpload(sock, kind) {
   let stickers = await getReactionStickerBuffers(kind)
@@ -5846,7 +5811,6 @@ async function startYuki() {
       console.log(`${BOT_NAME} is connected as +${idUser(sock.user?.id)}. Statuses (-st) are posted on this account. Keep this terminal open.`)
       void topUpHelpImages()
       void checkYtDlpHealth()
-      void ensureDefaultReactionStickers().catch(error => console.warn('Default reaction stickers failed:', error.message))
     }
     if (connection === 'close') {
       stopOfflineTimer()
