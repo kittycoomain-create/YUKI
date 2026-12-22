@@ -453,6 +453,8 @@ function run(executable, args, { timeoutMs = 120_000, okCodes = [0] } = {}) {
   })
 }
 
+const BOT_CHECK_RE = /confirm you.{1,3}re not a bot/i
+
 async function runYtDlp(args, options = {}) {
   const candidates = [
     ['yt-dlp', []],
@@ -467,6 +469,13 @@ async function runYtDlp(args, options = {}) {
       return
     } catch (error) {
       if (error.code === 'ENOENT') continue
+      // YouTube often asks servers to "confirm you're not a bot". The embedded player usually still works.
+      if (BOT_CHECK_RE.test(error.message) && !args.includes('--extractor-args')) {
+        try {
+          await run(exe, [...prefix, ...extra, '--extractor-args', 'youtube:player_client=web_embedded', ...args], options)
+          return
+        } catch (retryError) { console.warn('Embedded player retry failed:', retryError.message.slice(0, 140)) }
+      }
       throw new Error(`yt-dlp failed: ${error.message}`)
     }
   }
@@ -823,7 +832,8 @@ async function deliverVideoSticker(sock, jid, message, files) {
 function friendlyDownloadError(error, what) {
   const text = String(error?.message ?? '')
   if (/yt-dlp was not found/i.test(text)) return 'Yuki needs yt-dlp installed on the host first: python -m pip install -U yt-dlp'
-  if (/private|login|sign in|age[- ]restrict|confirm your age|cookies|authentication|login required/i.test(text)) return `That ${what} looks private or the site is asking Yuki to sign in. Try a public post/reel link.`
+  if (BOT_CHECK_RE.test(text) || /empty media response|not granting access|login required|rate-limit reached/i.test(text)) return `The site blocked Yuki’s server and wants a login for that ${what}. It may be public; the bot owner needs to add or refresh login cookies.`
+  if (/private|login|sign in|age[- ]restrict|confirm your age|cookies|authentication/i.test(text)) return `That ${what} looks private or the site is asking Yuki to sign in. Try a public post/reel link.`
   if (/unsupported url|no suitable extractor|does not support/i.test(text)) return `Yuki’s downloader could not recognize that ${what} link. Try the direct post/reel URL, not a share redirect.`
   if (error?.code === 'BUSY' || /busy right now/i.test(text)) return 'Yuki is busy with other requests right now. Please try again in a minute.'
   if (/timed out|timeout|connection reset|http error 429|too many requests/i.test(text)) return `The site is responding slowly or rate-limiting Yuki. Please try again in a little bit.`
@@ -1063,19 +1073,32 @@ function runCapture(executable, args, { timeoutMs = 60_000 } = {}) {
 // yt-dlp version knows the option (older versions keep working exactly as before).
 let ytDlpExtraPromise = null
 function getYtDlpExtraArgs() {
-  ytDlpExtraPromise ??= (async () => {
-    for (const [exe, prefix] of YT_DLP_CANDIDATES) {
-      try {
-        const help = await runCapture(exe, [...prefix, '--help'], { timeoutMs: 25_000 })
-        return /--js-runtimes/.test(help) ? ['--js-runtimes', `node:${process.execPath}`] : []
-      } catch (error) {
-        if (error.code === 'ENOENT') continue
-        return []
-      }
-    }
-    return []
-  })()
+  ytDlpExtraPromise ??= (async () => [...await cookieArgs(), ...await jsRuntimeArgs()])()
   return ytDlpExtraPromise
+}
+
+// Instagram and some other posts are only visible when logged in. YTDLP_COOKIES holds a browser's
+// cookies.txt (as text or base64), which yt-dlp then uses for every download.
+async function cookieArgs() {
+  let text = process.env.YTDLP_COOKIES?.trim()
+  if (!text) return []
+  if (!/\s/.test(text)) text = Buffer.from(text, 'base64').toString('utf8')
+  const file = path.join(await mkdtemp(path.join(os.tmpdir(), 'yuki-cookies-')), 'cookies.txt')
+  await writeFile(file, `${text}\n`, { mode: 0o600 })
+  return ['--cookies', file]
+}
+
+async function jsRuntimeArgs() {
+  for (const [exe, prefix] of YT_DLP_CANDIDATES) {
+    try {
+      const help = await runCapture(exe, [...prefix, '--help'], { timeoutMs: 25_000 })
+      return /--js-runtimes/.test(help) ? ['--js-runtimes', `node:${process.execPath}`] : []
+    } catch (error) {
+      if (error.code === 'ENOENT') continue
+      return []
+    }
+  }
+  return []
 }
 
 async function checkYtDlpHealth() {
@@ -1085,9 +1108,10 @@ async function checkYtDlpHealth() {
       const match = version.match(/^(\d{4})\.(\d{2})\.(\d{2})/)
       const age = match ? Math.floor((Date.now() - Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]))) / 86_400_000) : null
       const extra = await getYtDlpExtraArgs()
-      console.log(`yt-dlp ${version}${age != null ? ` (${age} days old)` : ''}${extra.length ? ' · using Node.js for YouTube' : ''}`)
+      const usesNode = extra.includes('--js-runtimes')
+      console.log(`yt-dlp ${version}${age != null ? ` (${age} days old)` : ''}${usesNode ? ' · using Node.js for YouTube' : ''}${extra.includes('--cookies') ? ' · with login cookies' : ''}`)
       if (age != null && age > 45) console.warn('⚠️  yt-dlp is old. YouTube changes often, so downloads get slow or fail. Update it: python -m pip install -U "yt-dlp[default]"')
-      if (!extra.length) console.warn('⚠️  This yt-dlp has no --js-runtimes option, so YouTube may be throttled. Update it: python -m pip install -U "yt-dlp[default]"')
+      if (!usesNode) console.warn('⚠️  This yt-dlp has no --js-runtimes option, so YouTube may be throttled. Update it: python -m pip install -U "yt-dlp[default]"')
       return
     } catch (error) {
       if (error.code === 'ENOENT') continue
