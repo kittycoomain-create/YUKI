@@ -52,6 +52,8 @@ const OWNER_NUMBERS = ['94763525276', ...(process.env.YUKI_OWNERS || '').split('
 const SETTINGS_FILE = './yuki_settings.json'
 // Sticker reactions: put .webp stickers in ./reaction_stickers/ok and ./reaction_stickers/fail
 // (or save them from chat: reply to a sticker with -addreact ok / -addreact fail).
+// Plain emoji reactions (⏳ ✅ ❌ ❓) on commands are off. Only stickers saved with -addreact are used as reactions.
+const EMOJI_REACTIONS = false
 const STICKER_REACTIONS = true
 const REACTION_DIR = './reaction_stickers'
 
@@ -343,7 +345,7 @@ function findMedia(message, jid) {
 
 async function react(sock, message, emoji) {
   try {
-    if (!message?.key) return
+    if (!EMOJI_REACTIONS || !message?.key) return
     await sock.sendMessage(message.key.remoteJid, { react: { text: emoji, key: message.key } })
   } catch (error) {
     console.warn('Reaction failed:', error.message)
@@ -3514,6 +3516,9 @@ async function getReactionStickerBuffers(kind) {
 
 // Reaction kinds: ok (command worked), fail (command failed), wrong (unknown command).
 // Reaction stickers come only from -addreact (no built-in defaults). With none saved, Yuki sends no sticker reaction.
+const reactionUploads = new Map() // sticker file hash -> { stickerMessage, at }
+const lastReactionAt = new Map() // chat -> time
+
 // Uploads each reaction sticker to WhatsApp only once; later reactions reuse the upload (fast, no extra data).
 async function getReactionUpload(sock, kind) {
   let stickers = await getReactionStickerBuffers(kind)
