@@ -432,9 +432,18 @@ async function limited(task) {
   }
 }
 
+// ffmpeg starts threads for every CPU of the host machine, not of this small container, and a single video
+// conversion then needs more than 1 GB of memory and gets killed. Cap the threads for both reading and encoding.
+function capThreads(args) {
+  if (!args.includes('libx264')) return args
+  const capped = args.flatMap(arg => arg === '-i' ? ['-threads', '2', '-i'] : [arg])
+  capped.splice(-1, 0, '-threads', '2') // the output file is the last argument
+  return capped
+}
+
 function run(executable, args, { timeoutMs = 120_000, okCodes = [0] } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(executable, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true, env: UTF8_ENV })
+    const child = spawn(executable, capThreads(args), { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true, env: UTF8_ENV })
     let stderr = ''
     child.stderr.on('data', chunk => {
       stderr += chunk.toString()
@@ -1232,7 +1241,7 @@ async function downloadVideoFile(url) {
           '--user-agent', SOCIAL_UA,
           '--ffmpeg-location', ffmpegPath || 'ffmpeg',
           '--write-info-json',
-          '-f', 'bv*[vcodec^=avc1][height<=720]+ba[ext=m4a]/b[vcodec^=avc1][height<=720]/bv*[height<=720]+ba/b[height<=720]/b',
+          '-f', 'bv*+ba/b', '-S', 'vcodec:h264,res:720,acodec:m4a', // h264 needs no conversion
           '--merge-output-format', 'mp4',
           '-o', path.join(folder, 'video.%(ext)s'), candidate
         ], { timeoutMs: 180_000 })
@@ -3951,7 +3960,7 @@ async function handleClip(sock, jid, message, args) {
       '--download-sections', `*${start}-${end}`, '--force-keyframes-at-cuts',
       '--socket-timeout', '15', '--retries', '2',
       '--ffmpeg-location', ffmpegPath || 'ffmpeg',
-      '-f', 'bv*[vcodec^=avc1][height<=720]+ba[ext=m4a]/b[vcodec^=avc1][height<=720]/bv*[height<=720]+ba/b[height<=720]/b',
+      '-f', 'bv*+ba/b', '-S', 'vcodec:h264,res:720,acodec:m4a', // h264 needs no conversion
       '--merge-output-format', 'mp4',
       '-o', path.join(folder, 'clip.%(ext)s'), url
     ], { timeoutMs: 240_000 }))
